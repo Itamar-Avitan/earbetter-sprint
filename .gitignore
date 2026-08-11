@@ -1,0 +1,5 @@
+.DS_Store
+*.log
+
+# Exports can contain internal project names, owners, notes, and progress.
+*-run-tracker-????-??-??.json

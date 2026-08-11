@@ -1,0 +1,968 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Internal Run Tracker</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f3f5f7;
+      --surface: #ffffff;
+      --surface-soft: #f8fafb;
+      --ink: #101820;
+      --ink-2: #4e5b66;
+      --muted: #78838d;
+      --grid: #dfe4e8;
+      --border: rgba(16, 24, 32, 0.12);
+      --shadow: 0 12px 32px rgba(28, 39, 49, 0.07);
+      --accent: #2a78d6;
+      --accent-soft: #9bc1ef;
+      --good: #16845b;
+      --warning: #c98209;
+      --critical: #c14444;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --page: #0d1115;
+        --surface: #171d22;
+        --surface-soft: #12181d;
+        --ink: #f5f8fa;
+        --ink-2: #bac3ca;
+        --muted: #87939d;
+        --grid: #2a343c;
+        --border: rgba(245, 248, 250, 0.12);
+        --shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+        --accent-soft: #5e98dd;
+        --good: #4fbe91;
+        --warning: #e7a632;
+        --critical: #ec7777;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html { min-width: 320px; }
+
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--ink);
+      font-family: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+
+    button, input { font: inherit; }
+
+    button:focus-visible, a:focus-visible {
+      outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+      outline-offset: 2px;
+    }
+
+    .skip-link {
+      position: fixed;
+      left: 12px;
+      top: -100px;
+      z-index: 20;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--ink);
+      color: var(--page);
+    }
+
+    .skip-link:focus { top: 12px; }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .wrap {
+      width: min(1440px, 100%);
+      margin: 0 auto;
+      padding: 26px 20px 56px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: flex-end;
+      gap: 20px;
+    }
+
+    .identity { min-width: 0; }
+
+    .eyebrow {
+      margin: 0 0 4px;
+      color: var(--accent);
+      font: 700 10px/1.2 ui-monospace, "SFMono-Regular", Consolas, monospace;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: "Avenir Next Condensed", "Arial Narrow", "Segoe UI", sans-serif;
+      font-size: clamp(26px, 3vw, 38px);
+      font-weight: 750;
+      letter-spacing: -0.025em;
+      line-height: 1.02;
+    }
+
+    .subtitle {
+      margin: 7px 0 0;
+      color: var(--ink-2);
+      font-size: 13px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 7px;
+      margin-left: auto;
+    }
+
+    .btn {
+      min-height: 34px;
+      padding: 6px 11px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink-2);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .btn:hover { border-color: var(--muted); color: var(--ink); }
+    .btn.danger:hover { border-color: var(--critical); color: var(--critical); }
+
+    .notice {
+      display: none;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--ink-2);
+      font-size: 13px;
+    }
+
+    .notice.show { display: block; }
+    .notice.error { border-color: color-mix(in srgb, var(--critical) 55%, var(--border)); color: var(--critical); }
+
+    .run-strip {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(210px, 0.8fr) repeat(2, minmax(250px, 1fr));
+      gap: 0;
+      margin-top: 20px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--accent);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .run-cell {
+      min-width: 0;
+      padding: 18px 22px 19px;
+      border-left: 1px solid var(--grid);
+    }
+
+    .run-cell:first-child { border-left: 0; }
+
+    .label {
+      margin-bottom: 5px;
+      color: var(--muted);
+      font: 700 10px/1.25 ui-monospace, "SFMono-Regular", Consolas, monospace;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+    }
+
+    .countdown {
+      overflow: hidden;
+      font: 750 clamp(24px, 3.1vw, 38px)/1 "Avenir Next Condensed", "Arial Narrow", sans-serif;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .when, .metric-note {
+      margin-top: 7px;
+      color: var(--ink-2);
+      font-size: 11.5px;
+    }
+
+    .metric-row {
+      display: flex;
+      align-items: baseline;
+      gap: 9px;
+    }
+
+    .percent {
+      font: 750 31px/1 "Avenir Next Condensed", "Arial Narrow", sans-serif;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+
+    .metric-detail { color: var(--ink-2); font-size: 12.5px; }
+
+    .meter {
+      display: flex;
+      height: 7px;
+      margin-top: 11px;
+      overflow: hidden;
+      border-radius: 99px;
+      background: var(--grid);
+    }
+
+    .meter-done { width: 0; background: var(--accent); }
+    .meter-wip { width: 0; border-left: 2px solid var(--surface); background: var(--accent-soft); }
+
+    .owner-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .owner-card {
+      min-width: 0;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .owner-card:hover { border-color: var(--muted); }
+    .owner-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+    .owner-name { overflow: hidden; font-size: 13.5px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .owner-role { overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+    .owner-stats { margin-top: 7px; color: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+    .owner-card .meter { height: 5px; margin-top: 7px; }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      margin-top: 18px;
+    }
+
+    .filter-label {
+      margin-right: 1px;
+      color: var(--muted);
+      font: 700 10px/1.2 ui-monospace, "SFMono-Regular", Consolas, monospace;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .separator { width: 1px; height: 22px; margin: 0 5px; background: var(--grid); }
+
+    .filter-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 29px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink-2);
+      cursor: pointer;
+      font-size: 11.5px;
+    }
+
+    .filter-btn:hover { color: var(--ink); }
+    .filter-btn[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); font-weight: 700; }
+    .dot { width: 8px; height: 8px; border-radius: 3px; background: var(--lane, var(--muted)); }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      align-items: start;
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .lane { min-width: 0; }
+
+    .lane-heading {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 4px 8px;
+      color: var(--muted);
+      font: 700 11px/1.3 ui-monospace, "SFMono-Regular", Consolas, monospace;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
+    .lane-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--lane); }
+    .lane-count { margin-left: auto; font-weight: 500; letter-spacing: 0; text-transform: none; }
+    .cards { display: flex; flex-direction: column; gap: 8px; }
+
+    .card {
+      position: relative;
+      width: 100%;
+      padding: 11px 12px 11px 16px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      text-align: left;
+      transition: opacity 140ms ease, transform 70ms ease, border-color 140ms ease;
+    }
+
+    .card::before {
+      content: "";
+      position: absolute;
+      top: 8px;
+      bottom: 8px;
+      left: 0;
+      width: 3px;
+      border-radius: 0 2px 2px 0;
+      background: var(--lane);
+    }
+
+    .card:hover { border-color: var(--muted); }
+    .card:active { transform: scale(0.989); }
+    .card[data-status="Done"] { opacity: 0.55; }
+
+    .card-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 5px;
+    }
+
+    .priority, .day-chip {
+      padding: 1px 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--muted);
+      font: 700 9.5px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace;
+      letter-spacing: 0.055em;
+    }
+
+    .card[data-priority="MUST"] .priority { border-color: color-mix(in srgb, var(--critical) 65%, transparent); color: var(--critical); }
+    .day-chip { color: var(--ink-2); font-weight: 500; letter-spacing: 0; }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: auto;
+      padding: 2px 7px;
+      border: 1px solid var(--border);
+      border-radius: 99px;
+      color: var(--muted);
+      font-size: 10.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .card[data-status="WIP"] .status { border-color: var(--warning); color: var(--ink); }
+    .card[data-status="WIP"] .status::before { content: "●"; color: var(--warning); font-size: 8px; }
+    .card[data-status="Done"] .status { border-color: var(--good); color: var(--good); }
+    .card[data-status="Done"] .status::before { content: "✓"; }
+
+    .task-title, .task-owner { display: block; }
+    .task-title { font-size: 13.5px; font-weight: 600; }
+    .task-owner { margin-top: 4px; color: var(--muted); font-size: 11.5px; }
+
+    .task-details {
+      display: none;
+      margin-top: 7px;
+      padding-top: 7px;
+      border-top: 1px solid var(--grid);
+      color: var(--ink-2);
+      font-size: 11.5px;
+      font-weight: 400;
+    }
+
+    .card.open .task-details { display: block; }
+
+    .empty-state {
+      grid-column: 1 / -1;
+      padding: 30px;
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .footer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      margin-top: 24px;
+      color: var(--muted);
+      font-size: 11.5px;
+    }
+
+    .storage-state::before { content: "●"; margin-right: 7px; color: var(--good); }
+    .storage-state.warning::before { color: var(--warning); }
+    .privacy-note { margin-left: auto; }
+
+    .fatal {
+      width: min(760px, calc(100% - 32px));
+      margin: 40px auto;
+      padding: 20px;
+      border: 1px solid var(--critical);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+
+    .fatal h1 { font-size: 26px; }
+    .fatal pre { overflow: auto; white-space: pre-wrap; color: var(--critical); }
+
+    [hidden] { display: none !important; }
+
+    @media (max-width: 850px) {
+      .topbar { align-items: flex-start; flex-direction: column; }
+      .toolbar { justify-content: flex-start; margin-left: 0; }
+      .run-strip { grid-template-columns: 1fr 1fr; }
+      .run-cell:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--grid); }
+      .run-cell:nth-child(2) { border-left: 0; }
+    }
+
+    @media (max-width: 560px) {
+      .wrap { padding: 20px 12px 44px; }
+      .toolbar { width: 100%; }
+      .btn { flex: 1 1 auto; }
+      .run-strip { grid-template-columns: 1fr; }
+      .run-cell, .run-cell:nth-child(2) { grid-column: auto; border-top: 1px solid var(--grid); border-left: 0; }
+      .run-cell:first-child { border-top: 0; }
+      .separator { display: none; }
+      .filters { align-items: flex-start; }
+      .filter-label { flex-basis: 100%; margin-top: 5px; }
+      .board { grid-template-columns: 1fr; }
+      .privacy-note { flex-basis: 100%; margin-left: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#board">Skip to tasks</a>
+
+  <section class="fatal" id="fatal" hidden>
+    <p class="eyebrow">Configuration error</p>
+    <h1>The tracker could not start</h1>
+    <p>Fix the following items in <code>tracker-data.js</code>, then reload this page:</p>
+    <pre id="fatalMessage"></pre>
+  </section>
+
+  <main class="wrap" id="app" hidden>
+    <header class="topbar">
+      <div class="identity">
+        <p class="eyebrow">Run / local</p>
+        <h1 id="projectTitle"></h1>
+        <p class="subtitle" id="projectSubtitle"></p>
+      </div>
+      <div class="toolbar" aria-label="Tracker actions">
+        <button class="btn" id="detailsButton" type="button">Show details</button>
+        <button class="btn" id="importButton" type="button">Import JSON</button>
+        <button class="btn" id="exportButton" type="button">Export JSON</button>
+        <button class="btn danger" id="resetButton" type="button">Reset local data</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden>
+      </div>
+    </header>
+
+    <div class="notice" id="notice" role="status" aria-live="polite"></div>
+
+    <section class="run-strip" aria-label="Run progress">
+      <div class="run-cell">
+        <div class="label" id="countdownLabel">Time to the run</div>
+        <div class="countdown" id="countdown">—</div>
+        <div class="when" id="deadlineLabel"></div>
+      </div>
+      <div class="run-cell">
+        <div class="label">Must-have progress</div>
+        <div class="metric-row">
+          <span class="percent" id="mustPercent">0%</span>
+          <span class="metric-detail" id="mustDetail"></span>
+        </div>
+        <div class="meter" id="mustMeter" role="progressbar" aria-label="Must-have progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span class="meter-done"></span><span class="meter-wip"></span>
+        </div>
+        <div class="metric-note" id="mustNote"></div>
+      </div>
+      <div class="run-cell">
+        <div class="label">Everything</div>
+        <div class="metric-row">
+          <span class="percent" id="allPercent">0%</span>
+          <span class="metric-detail" id="allDetail"></span>
+        </div>
+        <div class="meter" id="allMeter" role="progressbar" aria-label="All-task progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span class="meter-done"></span><span class="meter-wip"></span>
+        </div>
+        <div class="metric-note" id="allNote"></div>
+      </div>
+    </section>
+
+    <section class="owner-grid" id="owners" aria-label="Filter by owner"></section>
+    <nav class="filters" id="filters" aria-label="Task filters"></nav>
+    <section class="board" id="board" aria-label="Task board"></section>
+
+    <footer class="footer">
+      <span class="storage-state" id="storageState">Saved on this device</span>
+      <span id="sourceState">Using tracker-data.js</span>
+      <span class="privacy-note">Private by default · no server · no network requests</span>
+    </footer>
+  </main>
+
+  <script src="tracker-core.js"></script>
+  <script src="tracker-data.js"></script>
+  <script>
+    (function startRunTracker() {
+      "use strict";
+
+      const Core = window.RunTrackerCore;
+      const sourceConfig = window.RUN_TRACKER_CONFIG;
+      const fatal = document.getElementById("fatal");
+      const app = document.getElementById("app");
+
+      if (!Core || !sourceConfig) {
+        showFatal(["tracker-core.js and tracker-data.js must sit beside index.html"]);
+        return;
+      }
+
+      const sourceErrors = Core.validateConfig(sourceConfig);
+      if (sourceErrors.length) {
+        showFatal(sourceErrors);
+        return;
+      }
+
+      const baseConfig = copy(sourceConfig);
+      const storageKey = baseConfig.storageKey;
+      let config = copy(baseConfig);
+      let statuses = Object.create(null);
+      let usingImportedConfig = false;
+      let storageWorks = true;
+      let showAllDetails = false;
+      let ownerFilter = null;
+      let workflowFilter = null;
+      let priorityFilter = null;
+      const individuallyOpen = new Set();
+      let noticeTimer = null;
+
+      loadLocalState();
+      applyProjectIdentity();
+      render();
+      updateCountdown();
+      window.setInterval(updateCountdown, 1000);
+      bindActions();
+      app.hidden = false;
+
+      function copy(value) {
+        return JSON.parse(JSON.stringify(value));
+      }
+
+      function makeStatusMap(value) {
+        const result = Object.create(null);
+        if (!value || typeof value !== "object" || Array.isArray(value)) return result;
+        Object.entries(value).forEach(([taskId, status]) => { result[taskId] = status; });
+        return result;
+      }
+
+      function showFatal(errors) {
+        document.getElementById("fatalMessage").textContent = errors.map((error) => `• ${error}`).join("\n");
+        fatal.hidden = false;
+      }
+
+      function escapeHTML(value) {
+        return String(value ?? "").replace(/[&<>'"]/g, (character) => ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          "'": "&#39;",
+          '"': "&quot;",
+        })[character]);
+      }
+
+      function loadLocalState() {
+        try {
+          const raw = window.localStorage.getItem(storageKey);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (saved && saved.configOverride) {
+            const errors = Core.validateConfig(saved.configOverride);
+            if (errors.length) throw new Error(`Saved imported data is invalid: ${errors.join("; ")}`);
+            config = copy(saved.configOverride);
+            usingImportedConfig = true;
+          }
+          if (saved && saved.statuses && typeof saved.statuses === "object") {
+            statuses = makeStatusMap(saved.statuses);
+          }
+        } catch (error) {
+          storageWorks = false;
+          config = copy(baseConfig);
+          statuses = Object.create(null);
+          window.setTimeout(() => showNotice(`Local data could not be loaded. ${error.message}`, true), 0);
+        }
+      }
+
+      function saveLocalState() {
+        let persisted = true;
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify({
+            version: 1,
+            configOverride: usingImportedConfig ? config : null,
+            statuses,
+          }));
+          storageWorks = true;
+        } catch (error) {
+          storageWorks = false;
+          persisted = false;
+          showNotice(`Changes are only in memory because local storage is unavailable. ${error.message}`, true);
+        }
+        renderStorageState();
+        return persisted;
+      }
+
+      function activeTasks() {
+        return Core.applyStatuses(config, statuses).tasks;
+      }
+
+      function applyProjectIdentity() {
+        const project = config.project;
+        document.title = `${project.title} · Run Tracker`;
+        document.documentElement.style.setProperty("--accent", project.accent || "#2a78d6");
+        document.getElementById("projectTitle").textContent = project.title;
+        document.getElementById("projectSubtitle").textContent = project.subtitle || "Internal execution board";
+        document.getElementById("countdownLabel").textContent = project.countdownLabel || "Time to the run";
+        document.getElementById("mustNote").textContent = project.mustNote || "Protect this scope first";
+        document.getElementById("allNote").textContent = project.allNote || "Includes every priority";
+      }
+
+      function render() {
+        const tasks = activeTasks();
+        renderMetrics(tasks);
+        renderOwners(tasks);
+        renderFilters();
+        renderBoard(tasks);
+        renderStorageState();
+      }
+
+      function renderMetrics(tasks) {
+        setMeter("must", tasks.filter((task) => task.priority === "MUST"));
+        setMeter("all", tasks);
+      }
+
+      function setMeter(prefix, tasks) {
+        const done = tasks.filter((task) => task.status === "Done").length;
+        const wip = tasks.filter((task) => task.status === "WIP").length;
+        const percent = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+        const doneWidth = tasks.length ? (done / tasks.length) * 100 : 0;
+        const wipWidth = tasks.length ? (wip / tasks.length) * 100 : 0;
+        const meter = document.getElementById(`${prefix}Meter`);
+
+        document.getElementById(`${prefix}Percent`).textContent = `${percent}%`;
+        document.getElementById(`${prefix}Detail`).textContent = tasks.length
+          ? `${done} of ${tasks.length} done${wip ? ` · ${wip} in progress` : ""}`
+          : "No tasks in this group";
+        meter.querySelector(".meter-done").style.width = `${doneWidth}%`;
+        meter.querySelector(".meter-wip").style.width = `${wipWidth}%`;
+        meter.setAttribute("aria-valuenow", String(percent));
+      }
+
+      function renderOwners(tasks) {
+        document.getElementById("owners").innerHTML = config.owners.map((owner) => {
+          const owned = tasks.filter((task) => task.ownerIds.includes(owner.id));
+          const musts = owned.filter((task) => task.priority === "MUST");
+          const done = musts.filter((task) => task.status === "Done").length;
+          const wip = musts.filter((task) => task.status === "WIP").length;
+          const total = musts.length || 1;
+          return `
+            <button class="owner-card" type="button" data-owner="${escapeHTML(owner.id)}" aria-pressed="${ownerFilter === owner.id}">
+              <div class="owner-name">${escapeHTML(owner.name)}</div>
+              <div class="owner-role">${escapeHTML(owner.role || "")}</div>
+              <div class="owner-stats">${done}/${musts.length} musts · ${owned.length} total</div>
+              <div class="meter" aria-hidden="true">
+                <span class="meter-done" style="width:${(done / total) * 100}%"></span>
+                <span class="meter-wip" style="width:${(wip / total) * 100}%"></span>
+              </div>
+            </button>`;
+        }).join("");
+
+        document.querySelectorAll("[data-owner]").forEach((button) => {
+          button.addEventListener("click", () => {
+            ownerFilter = ownerFilter === button.dataset.owner ? null : button.dataset.owner;
+            render();
+          });
+        });
+      }
+
+      function renderFilters() {
+        const priorities = Core.PRIORITIES;
+        const filterHTML = [
+          '<span class="filter-label">Owner</span>',
+          filterButton("owner-filter", "", "Everyone", !ownerFilter),
+          ...config.owners.map((owner) => filterButton("owner-filter", owner.id, owner.name, ownerFilter === owner.id)),
+          '<span class="separator" aria-hidden="true"></span>',
+          '<span class="filter-label">Priority</span>',
+          filterButton("priority-filter", "", "All", !priorityFilter),
+          ...priorities.map((priority) => filterButton("priority-filter", priority, priority, priorityFilter === priority)),
+          '<span class="separator" aria-hidden="true"></span>',
+          '<span class="filter-label">Workflow</span>',
+          filterButton("workflow-filter", "", "All", !workflowFilter),
+          ...config.workflows.map((workflow) => filterButton(
+            "workflow-filter",
+            workflow.id,
+            workflow.label,
+            workflowFilter === workflow.id,
+            workflow.color,
+          )),
+        ];
+
+        document.getElementById("filters").innerHTML = filterHTML.join("");
+        document.querySelectorAll("[data-owner-filter]").forEach((button) => {
+          button.addEventListener("click", () => { ownerFilter = button.dataset.ownerFilter || null; render(); });
+        });
+        document.querySelectorAll("[data-priority-filter]").forEach((button) => {
+          button.addEventListener("click", () => { priorityFilter = button.dataset.priorityFilter || null; render(); });
+        });
+        document.querySelectorAll("[data-workflow-filter]").forEach((button) => {
+          button.addEventListener("click", () => { workflowFilter = button.dataset.workflowFilter || null; render(); });
+        });
+      }
+
+      function filterButton(dataName, value, label, active, color) {
+        const dot = color ? `<span class="dot" style="--lane:${escapeHTML(color)}"></span>` : "";
+        return `<button class="filter-btn" type="button" data-${dataName}="${escapeHTML(value)}" aria-pressed="${active}">${dot}${escapeHTML(label)}</button>`;
+      }
+
+      function taskPasses(task) {
+        return (!ownerFilter || task.ownerIds.includes(ownerFilter))
+          && (!workflowFilter || task.workflow === workflowFilter)
+          && (!priorityFilter || task.priority === priorityFilter);
+      }
+
+      function renderBoard(tasks) {
+        const laneHTML = config.workflows.map((workflow) => {
+          const visible = tasks.filter((task) => task.workflow === workflow.id && taskPasses(task));
+          if (!visible.length) return "";
+          const done = visible.filter((task) => task.status === "Done").length;
+          return `
+            <section class="lane" style="--lane:${escapeHTML(workflow.color)}" aria-labelledby="lane-${escapeHTML(workflow.id)}">
+              <h2 class="lane-heading" id="lane-${escapeHTML(workflow.id)}">
+                <span class="lane-swatch" aria-hidden="true"></span>
+                ${escapeHTML(workflow.label)}
+                <span class="lane-count">${done}/${visible.length}</span>
+              </h2>
+              <div class="cards">${visible.map((task) => taskCard(task, workflow.color)).join("")}</div>
+            </section>`;
+        }).join("");
+
+        const board = document.getElementById("board");
+        board.innerHTML = laneHTML || '<div class="empty-state">No tasks match these filters.</div>';
+        board.querySelectorAll("[data-task-id]").forEach((card) => {
+          card.addEventListener("click", () => cycleStatus(card.dataset.taskId));
+          card.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            const taskId = card.dataset.taskId;
+            if (individuallyOpen.has(taskId)) individuallyOpen.delete(taskId);
+            else individuallyOpen.add(taskId);
+            renderBoard(activeTasks());
+          });
+        });
+      }
+
+      function taskCard(task, color) {
+        const owners = task.ownerIds
+          .map((ownerId) => config.owners.find((owner) => owner.id === ownerId))
+          .filter(Boolean)
+          .map((owner) => owner.name)
+          .join(", ") || "Unassigned";
+        const detailsOpen = showAllDetails || individuallyOpen.has(task.id);
+        const nextStatus = Core.STATUSES[(Core.STATUSES.indexOf(task.status) + 1) % Core.STATUSES.length];
+        return `
+          <button class="card ${detailsOpen ? "open" : ""}" type="button"
+            style="--lane:${escapeHTML(color)}"
+            data-task-id="${escapeHTML(task.id)}"
+            data-status="${escapeHTML(task.status)}"
+            data-priority="${escapeHTML(task.priority)}">
+            <span class="card-top">
+              <span class="priority">${escapeHTML(task.priority)}</span>
+              ${task.day ? `<span class="day-chip">${escapeHTML(task.day)}</span>` : ""}
+              <span class="status">${escapeHTML(task.status)}</span>
+            </span>
+            <span class="task-title">${escapeHTML(task.title)}</span>
+            <span class="task-owner">${escapeHTML(owners)}</span>
+            ${task.details ? `<span class="task-details">${escapeHTML(task.details)}</span>` : ""}
+            <span class="sr-only">Activate to change status to ${escapeHTML(nextStatus)}.</span>
+          </button>`;
+      }
+
+      function cycleStatus(taskId) {
+        const task = activeTasks().find((candidate) => candidate.id === taskId);
+        if (!task) return;
+        const currentIndex = Core.STATUSES.indexOf(task.status);
+        statuses[taskId] = Core.STATUSES[(currentIndex + 1) % Core.STATUSES.length];
+        saveLocalState();
+        render();
+        const refocus = Array.from(document.querySelectorAll("[data-task-id]"))
+          .find((card) => card.dataset.taskId === taskId);
+        if (refocus) refocus.focus();
+      }
+
+      function updateCountdown() {
+        const countdown = document.getElementById("countdown");
+        const deadlineLabel = document.getElementById("deadlineLabel");
+        const deadline = config.project.deadline;
+        if (!deadline) {
+          countdown.textContent = "Set a date";
+          deadlineLabel.textContent = "Edit project.deadline in tracker-data.js";
+          return;
+        }
+
+        const target = new Date(deadline);
+        const remaining = target.getTime() - Date.now();
+        deadlineLabel.textContent = target.toLocaleString([], {
+          weekday: "short",
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        if (remaining <= 0) {
+          countdown.textContent = "Run complete";
+          return;
+        }
+
+        const seconds = Math.floor(remaining / 1000);
+        const days = Math.floor(seconds / 86400);
+        const hours = Math.floor((seconds % 86400) / 3600);
+        const minutes = Math.floor((seconds % 3600) / 60);
+        const rest = seconds % 60;
+        countdown.textContent = `${days ? `${days}d ` : ""}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+      }
+
+      function bindActions() {
+        document.getElementById("detailsButton").addEventListener("click", (event) => {
+          showAllDetails = !showAllDetails;
+          event.currentTarget.textContent = showAllDetails ? "Hide details" : "Show details";
+          renderBoard(activeTasks());
+        });
+
+        const fileInput = document.getElementById("importFile");
+        document.getElementById("importButton").addEventListener("click", () => fileInput.click());
+        fileInput.addEventListener("change", async () => {
+          const file = fileInput.files && fileInput.files[0];
+          if (!file) return;
+          try {
+            const imported = Core.parseImport(await file.text());
+            config = imported.config;
+            statuses = makeStatusMap(imported.statuses);
+            usingImportedConfig = true;
+            clearFilters();
+            const persisted = saveLocalState();
+            applyProjectIdentity();
+            render();
+            updateCountdown();
+            if (persisted) {
+              showNotice(`Imported ${config.project.title}. The imported copy is stored only in this browser.`);
+            }
+          } catch (error) {
+            showNotice(error.message, true);
+          } finally {
+            fileInput.value = "";
+          }
+        });
+
+        document.getElementById("exportButton").addEventListener("click", () => {
+          try {
+            const snapshot = Core.createSnapshot(config, statuses);
+            const blob = new Blob([`${JSON.stringify(snapshot, null, 2)}\n`], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `${slugify(config.project.title)}-run-tracker-${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+            showNotice("Exported the current configuration and progress.");
+          } catch (error) {
+            showNotice(error.message, true);
+          }
+        });
+
+        document.getElementById("resetButton").addEventListener("click", () => {
+          const confirmed = window.confirm("Clear saved progress and any imported configuration on this device? Export first if you may need it later.");
+          if (!confirmed) return;
+          try {
+            window.localStorage.removeItem(storageKey);
+            storageWorks = true;
+          } catch (error) {
+            storageWorks = false;
+            showNotice(`Local data could not be cleared. ${error.message}`, true);
+            return;
+          }
+          config = copy(baseConfig);
+          statuses = Object.create(null);
+          usingImportedConfig = false;
+          showAllDetails = false;
+          individuallyOpen.clear();
+          clearFilters();
+          document.getElementById("detailsButton").textContent = "Show details";
+          applyProjectIdentity();
+          render();
+          updateCountdown();
+          showNotice("Reset to tracker-data.js and cleared saved progress on this device.");
+        });
+      }
+
+      function clearFilters() {
+        ownerFilter = null;
+        workflowFilter = null;
+        priorityFilter = null;
+      }
+
+      function slugify(value) {
+        return String(value).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "run-tracker";
+      }
+
+      function renderStorageState() {
+        const storage = document.getElementById("storageState");
+        storage.textContent = storageWorks ? "Saved on this device" : "Storage unavailable · changes are temporary";
+        storage.classList.toggle("warning", !storageWorks);
+        document.getElementById("sourceState").textContent = usingImportedConfig
+          ? "Using an imported local copy"
+          : "Using tracker-data.js";
+      }
+
+      function showNotice(message, isError) {
+        const notice = document.getElementById("notice");
+        window.clearTimeout(noticeTimer);
+        notice.textContent = message;
+        notice.className = `notice show${isError ? " error" : ""}`;
+        noticeTimer = window.setTimeout(() => { notice.className = "notice"; }, 6500);
+      }
+    })();
+  </script>
+</body>
+</html>
